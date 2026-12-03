@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lector" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="android:statusBarColor">#E9F6F8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#E9F6F8</item>
+    </style>
+</resources>
