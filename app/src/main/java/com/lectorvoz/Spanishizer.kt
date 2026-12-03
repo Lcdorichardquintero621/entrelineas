@@ -42,7 +42,9 @@ object Spanishizer {
             )
         }
         tr.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        return chunks(p).joinToString(" ") { tr.translate(it).await() }
+        val parts = ArrayList<String>()
+        for (c in chunks(p)) parts.add(tr.translate(c).await())
+        return parts.joinToString(" ")
     }
 
     private fun chunks(p: String, max: Int = 700): List<String> {

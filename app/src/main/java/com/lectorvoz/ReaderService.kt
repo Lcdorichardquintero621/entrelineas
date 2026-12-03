@@ -109,7 +109,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
         )
         noSpanishVoice = !pickLocale()
         val saved = getSharedPreferences("lector", MODE_PRIVATE).getString("voice", null)
-        if (saved != null) t.voices?.firstOrNull { it.name == saved }?.let { t.voice = it }
+        if (saved != null) t.voices?.firstOrNull { it.name == saved }?.let { t.setVoice(it) }
         t.setSpeechRate(rate)
         t.setPitch(1.0f)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -228,7 +228,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
             ?.sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.name }) ?: emptyList()
 
     fun setVoice(v: Voice) {
-        tts?.voice = v
+        tts?.setVoice(v)
         getSharedPreferences("lector", MODE_PRIVATE).edit().putString("voice", v.name).apply()
         if (playing) { gen++; tts?.stop(); speakCurrent() }
     }

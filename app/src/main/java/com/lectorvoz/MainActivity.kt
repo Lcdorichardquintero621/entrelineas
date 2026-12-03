@@ -188,8 +188,8 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         }
     }
 
-    private fun loadUri(uri: Uri) = process { TextExtractor.fromUri(this, uri) { status(it) } }
-    private fun loadUrl(url: String) = process { TextExtractor.fromUrl(url) { status(it) } }
+    private fun loadUri(uri: Uri) = process { TextExtractor.fromUri(this, uri) { say(it) } }
+    private fun loadUrl(url: String) = process { TextExtractor.fromUrl(url) { say(it) } }
     private fun loadText(t: String) = process { TextPrep.paragraphize(t) }
 
     private fun openCamera() {
@@ -260,11 +260,11 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
             setBusy(true)
             try {
                 val raw = block()
-                if (raw.isBlank()) { status("No encontré texto para leer."); return@launch }
+                if (raw.isBlank()) { say("No encontré texto para leer."); return@launch }
                 var t = withContext(Dispatchers.Default) { TextPrep.clean(raw) }
                 if (swTranslate.isChecked) {
                     try {
-                        t = Spanishizer.toSpanish(t) { status(it) }
+                        t = Spanishizer.toSpanish(t) { say(it) }
                         t = withContext(Dispatchers.Default) { TextPrep.clean(t) }
                     } catch (e: Exception) {
                         toast("No pude traducir (la primera vez de cada idioma necesita internet). Leeré el original.")
@@ -272,7 +272,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
                 }
                 showText(t, restore = false)
             } catch (e: Exception) {
-                status("Error: ${e.message ?: e.javaClass.simpleName}")
+                say("Error: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 setBusy(false)
             }
@@ -290,7 +290,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
 
     private fun setReadyStatus() {
         val n = svc?.segs?.size ?: 0
-        status("Listo · $n frases. Pulsa «Leer» o toca una frase para empezar desde ahí.")
+        say("Listo · $n frases. Pulsa «Leer» o toca una frase para empezar desde ahí.")
     }
 
     private fun setBusy(b: Boolean) {
@@ -299,7 +299,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         actionButtons.forEach { it.isEnabled = !b }
     }
 
-    private fun status(s: String) { status.text = s }
+    private fun say(s: String) { status.text = s }
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun setTextSize(sp: Float) {
@@ -328,5 +328,5 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         btnPlay.text = if (playing) "⏸ Pausa" else "▶ Leer"
     }
 
-    override fun onFinished() { status("Lectura terminada.") }
+    override fun onFinished() { say("Lectura terminada.") }
 }
