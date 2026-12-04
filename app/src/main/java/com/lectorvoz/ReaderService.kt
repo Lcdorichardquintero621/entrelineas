@@ -198,7 +198,6 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
         if (segs.isEmpty()) return
         val i = segs.indexOfFirst { it.end > offset }.let { if (it < 0) segs.size - 1 else it }
         seekTo(i)
-        if (!playing) play()
     }
 
     private fun isParaStart(i: Int) = i == 0 || text.substring(segs[i - 1].end, segs[i].start).contains('\n')
