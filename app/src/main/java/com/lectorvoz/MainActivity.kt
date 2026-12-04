@@ -9,7 +9,9 @@ import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.text.InputType
 import android.text.Spannable
 import android.text.SpannableString
@@ -38,16 +40,18 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.google.mlkit.vision.common.InputImage
 import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), ReaderService.Listener {
 
     private var svc: ReaderService? = null
-    private var pendingLoad: String? = null
+    private var pendingText: String? = null
+    private var pendingIdx = 0
+    private var currentId: String? = null
+    private var suspendSave = false
     private var busy = false
-    private var textSizeSp = 20f
+    private var textSizeSp = 12f // tamaño mínimo por defecto; lo subes tú con A+
     private var cameraUri: Uri? = null
 
     private lateinit var tv: TextView
@@ -60,7 +64,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
     private lateinit var seekLabel: TextView
     private lateinit var actionButtons: List<Button>
 
-    // Resaltado de lo que se está leyendo: fondo amarillo + subrayado
+    // Resaltado de lo que se está leyendo: fondo dorado + subrayado
     private val hiBg = BackgroundColorSpan(0xFFFFE08A.toInt())
     private val hiUl = UnderlineSpan()
 
@@ -69,14 +73,22 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
             val s = (b as ReaderService.LocalBinder).service()
             svc = s
             s.listener = this@MainActivity
-            pendingLoad?.let { s.load(it); pendingLoad = null; setReadyStatus() }
-            if (tv.text.isEmpty() && s.text.isNotEmpty()) {
-                showText(s.text, restore = true)
-                if (s.index in s.segs.indices) onSegment(s.index, s.segs[s.index])
-            }
             seek.progress = ((s.rate - 0.5f) / 0.05f).roundToInt()
             onState(s.playing)
             if (s.noSpanishVoice) toast("No hay voz en español instalada. Instálala en Ajustes → Texto a voz.")
+
+            val pt = pendingText
+            if (pt != null) {
+                pendingText = null
+                applyToService(s, pt, pendingIdx)
+            } else if (tv.text.isEmpty()) {
+                if (s.text.isNotEmpty()) {
+                    // El servicio seguía leyendo mientras la app estaba cerrada
+                    currentId = PageStore.current(this@MainActivity)
+                    tv.setText(SpannableString(s.text), TextView.BufferType.SPANNABLE)
+                    if (s.index in s.segs.indices) onSegment(s.index, s.segs[s.index])
+                } else loadLast()
+            }
         }
 
         override fun onServiceDisconnected(n: ComponentName?) { svc = null }
@@ -101,7 +113,9 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         swTranslate = findViewById(R.id.swTranslate)
         seek = findViewById(R.id.seek)
         seekLabel = findViewById(R.id.seekLabel)
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
 
+        val btnPages = findViewById<Button>(R.id.btnPages)
         val btnText = findViewById<Button>(R.id.btnText)
         val btnFile = findViewById<Button>(R.id.btnFile)
         val btnCamera = findViewById<Button>(R.id.btnCamera)
@@ -112,6 +126,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
 
         bindService(Intent(this, ReaderService::class.java), conn, Context.BIND_AUTO_CREATE)
 
+        btnPages.setOnClickListener { dialogPages() }
         btnText.setOnClickListener { dialogText() }
         btnFile.setOnClickListener { pickFile.launch(arrayOf("*/*")) }
         btnCamera.setOnClickListener { openCamera() }
@@ -136,13 +151,13 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
             override fun onStopTrackingTouch(sb: SeekBar?) { svc?.setRate(0.5f + (sb?.progress ?: 7) * 0.05f) }
         })
 
-        // Tocar una frase del texto = empezar a leer desde ahí
+        // Tocar el texto = marcar desde dónde empezar (no empieza solo; pulsa «Leer»)
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 if (tv.text.isEmpty()) return false
                 val off = tv.getOffsetForPosition(e.x, e.y)
-                startReader()
                 svc?.seekToOffset(off)
+                if (svc?.playing != true) say("Empezará desde la frase marcada. Pulsa «Leer».")
                 return true
             }
         })
@@ -208,9 +223,9 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
         AlertDialog.Builder(this)
-            .setTitle("Texto")
+            .setTitle("Texto nuevo")
             .setView(et)
-            .setPositiveButton("Preparar") { _, _ ->
+            .setPositiveButton("Agregar página") { _, _ ->
                 val t = et.text.toString()
                 if (t.isNotBlank()) loadText(t)
             }
@@ -252,7 +267,84 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
             .show()
     }
 
-    // ---------- Procesar: extraer → (traducir) → mostrar ----------
+    // ---------- Páginas guardadas ----------
+
+    private fun dialogPages() {
+        val pages = PageStore.list(this)
+        if (pages.isEmpty()) { toast("Aún no hay páginas guardadas. Agrega un texto, archivo, foto o web."); return }
+        val names = pages.map { (if (it.id == currentId) "▶ " else "") + it.title }.toTypedArray()
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Mis páginas\nToca para abrir · mantén pulsado para borrar")
+            .setItems(names) { _, i -> openSaved(pages[i]) }
+            .setNegativeButton("Cerrar", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.listView.setOnItemLongClickListener { _, _, i, _ -> confirmDelete(pages[i], dlg); true }
+        }
+        dlg.show()
+    }
+
+    private fun openSaved(p: PageStore.Page) {
+        if (p.id == currentId) return
+        val t = PageStore.text(this, p.id)
+        if (t == null) { toast("No encontré el texto de esa página"); return }
+        openPage(p.id, t, p.index)
+    }
+
+    private fun confirmDelete(p: PageStore.Page, parent: AlertDialog) {
+        AlertDialog.Builder(this)
+            .setTitle("¿Borrar esta página?")
+            .setMessage(p.title)
+            .setPositiveButton("Borrar") { _, _ ->
+                PageStore.delete(this, p.id)
+                if (p.id == currentId) {
+                    currentId = null
+                    tv.text = ""
+                    svc?.let { it.load(""); it.stopAll() }
+                    say("Página borrada. Agrega otra o abre una de «Páginas».")
+                }
+                parent.dismiss()
+                if (PageStore.list(this).isNotEmpty()) dialogPages()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun loadLast() {
+        val id = PageStore.current(this) ?: return
+        val p = PageStore.list(this).firstOrNull { it.id == id } ?: return
+        val t = PageStore.text(this, id) ?: return
+        openPage(id, t, p.index)
+    }
+
+    /** Muestra una página y la prepara en el servicio, en la frase donde se quedó. */
+    private fun openPage(id: String, t: String, startIndex: Int) {
+        currentId = id
+        PageStore.setCurrent(this, id)
+        tv.setText(SpannableString(t), TextView.BufferType.SPANNABLE)
+        scroll.scrollTo(0, 0)
+        val s = svc
+        if (s != null) applyToService(s, t, startIndex) else { pendingText = t; pendingIdx = startIndex }
+    }
+
+    private fun applyToService(s: ReaderService, t: String, idx: Int) {
+        suspendSave = true
+        s.load(t)
+        if (idx > 0 && idx < s.segs.size) s.seekTo(idx)
+        Handler(Looper.getMainLooper()).post { suspendSave = false }
+        val n = s.segs.size
+        say(
+            if (idx > 0 && idx < n) "Sigues donde lo dejaste (frase ${idx + 1} de $n). Toca el texto para elegir otro punto de inicio."
+            else "Listo · $n frases. Empezará desde el principio. Toca el texto para elegir dónde empezar."
+        )
+    }
+
+    private fun makeTitle(t: String): String {
+        val l = t.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: "Sin título"
+        return if (l.length > 45) l.take(45).trimEnd() + "…" else l
+    }
+
+    // ---------- Procesar: extraer → (traducir) → nueva página ----------
 
     private fun process(block: suspend () -> String) {
         if (busy) { toast("Espera, estoy procesando…"); return }
@@ -270,27 +362,14 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
                         toast("No pude traducir (la primera vez de cada idioma necesita internet). Leeré el original.")
                     }
                 }
-                showText(t, restore = false)
+                val page = PageStore.add(this@MainActivity, makeTitle(t), t)
+                openPage(page.id, t, 0)
             } catch (e: Exception) {
                 say("Error: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 setBusy(false)
             }
         }
-    }
-
-    private fun showText(t: String, restore: Boolean) {
-        tv.setText(SpannableString(t), TextView.BufferType.SPANNABLE)
-        scroll.scrollTo(0, 0)
-        if (!restore) {
-            val s = svc
-            if (s != null) { s.load(t); setReadyStatus() } else pendingLoad = t
-        } else setReadyStatus()
-    }
-
-    private fun setReadyStatus() {
-        val n = svc?.segs?.size ?: 0
-        say("Listo · $n frases. Pulsa «Leer» o toca una frase para empezar desde ahí.")
     }
 
     private fun setBusy(b: Boolean) {
@@ -307,6 +386,13 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
     }
 
+    private fun scrollToOffset(off: Int) {
+        val l = tv.layout
+        if (l == null) { tv.post { scrollToOffset(off) }; return }
+        val y = l.getLineTop(l.getLineForOffset(off)) + tv.paddingTop
+        scroll.smoothScrollTo(0, (y - scroll.height / 3).coerceAtLeast(0))
+    }
+
     // ---------- Escucha del servicio ----------
 
     override fun onSegment(index: Int, seg: TextPrep.Seg) {
@@ -316,17 +402,17 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         if (seg.end <= sp.length) {
             sp.setSpan(hiBg, seg.start, seg.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sp.setSpan(hiUl, seg.start, seg.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            tv.layout?.let { l ->
-                val line = l.getLineForOffset(seg.start)
-                val y = l.getLineTop(line) + tv.paddingTop
-                scroll.smoothScrollTo(0, (y - scroll.height / 3).coerceAtLeast(0))
-            }
+            scrollToOffset(seg.start)
         }
+        if (!suspendSave) currentId?.let { PageStore.setIndex(this, it, index) }
     }
 
     override fun onState(playing: Boolean) {
         btnPlay.text = if (playing) "⏸ Pausa" else "▶ Leer"
     }
 
-    override fun onFinished() { say("Lectura terminada.") }
+    override fun onFinished() {
+        currentId?.let { PageStore.setIndex(this, it, 0) }
+        say("Lectura terminada. Pulsa «Leer» para volver a empezar.")
+    }
 }
