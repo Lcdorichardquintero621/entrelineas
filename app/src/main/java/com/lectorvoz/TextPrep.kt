@@ -65,9 +65,9 @@ object TextPrep {
             val c = text[i]
             if (c == '\n') {
                 val before = res.size
-                flush(i, 900)
+                flush(i, 650)
                 if (res.size == before && res.isNotEmpty()) {
-                    res[res.size - 1] = res.last().copy(pauseMs = 900) // pausa larga de párrafo
+                    res[res.size - 1] = res.last().copy(pauseMs = 650) // pausa larga de párrafo
                 }
                 while (i < n && text[i].isWhitespace()) i++
                 segStart = i
