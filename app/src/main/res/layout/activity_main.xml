@@ -49,6 +49,7 @@
             android:orientation="horizontal"
             android:padding="4dp">
 
+            <Button android:id="@+id/btnPages" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_margin="3dp" android:text="📚 Páginas" />
             <Button android:id="@+id/btnText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_margin="3dp" android:text="📋 Texto" />
             <Button android:id="@+id/btnFile" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_margin="3dp" android:text="📂 Archivo" />
             <Button android:id="@+id/btnCamera" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_margin="3dp" android:text="📷 Cámara" />
@@ -69,7 +70,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:checked="true"
+            android:checked="false"
             android:text="Traducir al español"
             android:textColor="#1F4E5F" />
 
@@ -122,7 +123,7 @@
                 android:paddingEnd="22dp"
                 android:paddingBottom="24dp"
                 android:textColor="#2B2B2B"
-                android:textSize="20sp" />
+                android:textSize="12sp" />
         </ScrollView>
 
         <ImageView
