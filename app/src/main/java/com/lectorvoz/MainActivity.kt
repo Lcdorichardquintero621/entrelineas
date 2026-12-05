@@ -25,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -41,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), ReaderService.Listener {
@@ -105,6 +107,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        Pauses.load(this)
         tv = findViewById(R.id.tvText)
         scroll = findViewById(R.id.scroll)
         status = findViewById(R.id.status)
@@ -127,6 +130,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         bindService(Intent(this, ReaderService::class.java), conn, Context.BIND_AUTO_CREATE)
 
         btnPages.setOnClickListener { dialogPages() }
+        findViewById<View>(R.id.btnSettings).setOnClickListener { dialogSettings() }
         btnText.setOnClickListener { dialogText() }
         btnFile.setOnClickListener { pickFile.launch(arrayOf("*/*")) }
         btnCamera.setOnClickListener { openCamera() }
@@ -264,6 +268,63 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         AlertDialog.Builder(this)
             .setTitle("Elegir voz")
             .setItems(names) { _, i -> s.setVoice(voices[i]) }
+            .show()
+    }
+
+    // ---------- Ajustes: pausas ----------
+
+    private fun dialogSettings() {
+        val act = this
+        val d = resources.displayMetrics.density
+        val root = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * d).toInt(), (8 * d).toInt(), (18 * d).toInt(), 0)
+        }
+        val values = ArrayList<TextView>()
+        fun fmt(ms: Int) = String.format(Locale.US, "%.2f", ms / 1000f).replace('.', ',') + " s"
+        fun refresh() { values.forEachIndexed { i, t -> t.text = fmt(Pauses.value(i)) } }
+
+        root.addView(TextView(act).apply {
+            text = "Pausas al leer. Cada toque en + o − cambia 0,05 s y se aplica enseguida."
+            textSize = 13f
+            setPadding(0, 0, 0, (10 * d).toInt())
+        })
+        for (i in 0 until Pauses.COUNT) {
+            val row = LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(
+                TextView(act).apply { text = Pauses.NAMES[i]; textSize = 15f },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(Button(act).apply {
+                text = "−"
+                minWidth = 0
+                minimumWidth = (46 * d).toInt()
+                setOnClickListener { Pauses.set(act, i, Pauses.value(i) - 50); refresh() }
+            })
+            val v = TextView(act).apply {
+                gravity = Gravity.CENTER
+                textSize = 15f
+                minWidth = (70 * d).toInt()
+            }
+            values.add(v)
+            row.addView(v)
+            row.addView(Button(act).apply {
+                text = "+"
+                minWidth = 0
+                minimumWidth = (46 * d).toInt()
+                setOnClickListener { Pauses.set(act, i, Pauses.value(i) + 50); refresh() }
+            })
+            root.addView(row)
+        }
+        refresh()
+        AlertDialog.Builder(act)
+            .setTitle("⚙️ Ajustes")
+            .setView(ScrollView(act).apply { addView(root) })
+            .setNeutralButton("Restablecer") { _, _ -> Pauses.reset(act); dialogSettings() }
+            .setPositiveButton("Listo", null)
             .show()
     }
 

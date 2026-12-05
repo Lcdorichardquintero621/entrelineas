@@ -90,6 +90,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
 
     override fun onCreate() {
         super.onCreate()
+        Pauses.load(this)
         rate = getSharedPreferences("lector", MODE_PRIVATE).getFloat("rate", 0.85f)
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CH, "Entrelineas", NotificationManager.IMPORTANCE_LOW))
@@ -252,7 +253,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
                 main.post { listener?.onSegment(idx, seg) }
                 updateNotification()
                 t.speak(s, TextToSpeech.QUEUE_FLUSH, null, "s$gen:$idx")
-                t.playSilentUtterance(seg.pauseMs, TextToSpeech.QUEUE_ADD, "p$gen:$idx")
+                t.playSilentUtterance(Pauses.ms(seg.kind), TextToSpeech.QUEUE_ADD, "p$gen:$idx")
                 return
             }
             index++

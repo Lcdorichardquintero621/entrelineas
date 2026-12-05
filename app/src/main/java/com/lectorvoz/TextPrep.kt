@@ -4,7 +4,7 @@ package com.lectorvoz
 object TextPrep {
 
     /** Un trozo que se lee de una vez: posición en el texto mostrado y pausa posterior. */
-    data class Seg(val start: Int, val end: Int, val pauseMs: Long)
+    data class Seg(val start: Int, val end: Int, val kind: Int)
 
     /** Une líneas cortadas (PDF) y conserva los párrafos (línea en blanco). */
     fun clean(raw: String): String {
@@ -40,10 +40,10 @@ object TextPrep {
         return t.replace(Regex("\\s+"), " ").trim()
     }
 
-    private fun pauseFor(c: Char): Long = when (c) {
-        '.', '!', '?', '…' -> 650L
-        ';', ':' -> 450L
-        else -> 280L // coma
+    private fun pauseFor(c: Char): Int = when (c) {
+        '.', '!', '?', '…' -> Pauses.PUNTO
+        ';', ':' -> Pauses.PUNTO_COMA
+        else -> Pauses.COMA
     }
 
     /** Parte el texto en trozos respetando los signos de puntuación. */
@@ -53,21 +53,21 @@ object TextPrep {
         var segStart = 0
         var i = 0
 
-        fun flush(end: Int, pause: Long) {
+        fun flush(end: Int, kind: Int) {
             var s = segStart
             var e = end
             while (s < e && text[s].isWhitespace()) s++
             while (e > s && text[e - 1].isWhitespace()) e--
-            if (e > s && text.substring(s, e).any { it.isLetterOrDigit() }) res.add(Seg(s, e, pause))
+            if (e > s && text.substring(s, e).any { it.isLetterOrDigit() }) res.add(Seg(s, e, kind))
         }
 
         while (i < n) {
             val c = text[i]
             if (c == '\n') {
                 val before = res.size
-                flush(i, 650)
+                flush(i, Pauses.PARRAFO)
                 if (res.size == before && res.isNotEmpty()) {
-                    res[res.size - 1] = res.last().copy(pauseMs = 650) // pausa larga de párrafo
+                    res[res.size - 1] = res.last().copy(kind = Pauses.PARRAFO) // pausa larga de párrafo
                 }
                 while (i < n && text[i].isWhitespace()) i++
                 segStart = i
@@ -83,12 +83,12 @@ object TextPrep {
                     continue
                 }
             } else if (c == ' ' && i - segStart > 350) {
-                flush(i, 150) // frase larguísima sin signos
+                flush(i, Pauses.LARGA) // frase larguísima sin signos
                 segStart = i
             }
             i++
         }
-        flush(n, 900)
+        flush(n, Pauses.FINAL)
         return res
     }
 }
