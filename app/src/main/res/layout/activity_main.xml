@@ -5,6 +5,10 @@
     android:background="#E9F6F8"
     android:orientation="vertical">
 
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
     <!-- Cabecera: logo + título -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -37,6 +41,20 @@
             android:textColor="#3F6F80"
             android:textSize="13sp" />
     </LinearLayout>
+
+        <TextView
+            android:id="@+id/btnSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="4dp"
+            android:clickable="true"
+            android:contentDescription="Ajustes"
+            android:focusable="true"
+            android:padding="12dp"
+            android:text="⚙️"
+            android:textSize="24sp" />
+    </FrameLayout>
 
     <HorizontalScrollView
         android:layout_width="match_parent"
