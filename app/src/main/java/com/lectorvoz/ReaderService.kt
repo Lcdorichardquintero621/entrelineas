@@ -13,6 +13,10 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.wifi.WifiManager
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -71,6 +75,8 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
     private var wake: PowerManager.WakeLock? = null
     private var focusReq: AudioFocusRequest? = null
     private var resumeOnFocus = false
+    private var wifiLock: WifiManager.WifiLock? = null
+    private lateinit var session: MediaSessionCompat
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
@@ -98,6 +104,38 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
             this, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED
         )
         tts = TextToSpeech(this, this)
+
+        // Sesión multimedia: el sistema (y los fabricantes) la tratan como un reproductor
+        // y es mucho menos probable que corten la lectura al apagarse la pantalla.
+        session = MediaSessionCompat(this, "Entrelineas").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() { play() }
+                override fun onPause() { pause() }
+                override fun onSkipToNext() { nextPara() }
+                override fun onSkipToPrevious() { prevPara() }
+                override fun onStop() { stopAll() }
+            })
+            setMetadata(
+                MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, "Entrelineas").build()
+            )
+            isActive = true
+        }
+        updateSession()
+    }
+
+    private fun updateSession() {
+        val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+            PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_STOP
+        session.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(actions)
+                .setState(
+                    if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                    PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f
+                ).build()
+        )
     }
 
     override fun onInit(status: Int) {
@@ -278,6 +316,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
         playing = false
         gen++
         index = 0
+        updateSession()
         releaseWake()
         abandonFocus()
         main.post { listener?.onState(false); listener?.onFinished() }
@@ -293,10 +332,23 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lectorvoz:lectura")
         }
         if (wake?.isHeld != true) wake?.acquire(6 * 60 * 60 * 1000L)
+        // Mantiene el WiFi activo con la pantalla apagada (por si la voz elegida es online)
+        try {
+            if (wifiLock == null) {
+                @Suppress("DEPRECATION")
+                wifiLock = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(
+                    if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lectorvoz:wifi"
+                )
+            }
+            if (wifiLock?.isHeld != true) wifiLock?.acquire()
+        } catch (_: Exception) {
+        }
     }
 
     private fun releaseWake() {
         if (wake?.isHeld == true) wake?.release()
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
     }
 
     private fun requestFocus() {
@@ -326,6 +378,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun updateNotification() {
+        updateSession()
         if (!inForeground) return
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif())
     }
@@ -359,7 +412,11 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
             )
             .addAction(action(android.R.drawable.ic_media_next, "Siguiente", ACTION_NEXT))
             .addAction(action(android.R.drawable.ic_menu_close_clear_cancel, "Cerrar", ACTION_STOP))
-            .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setShowActionsInCompactView(0, 1, 2))
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle()
+                    .setMediaSession(session.sessionToken)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
             .build()
     }
 
@@ -367,6 +424,7 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
         try { unregisterReceiver(noisyReceiver) } catch (_: Exception) {}
         releaseWake()
         abandonFocus()
+        try { session.release() } catch (_: Exception) {}
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()

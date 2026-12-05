@@ -12,6 +12,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.InputType
 import android.text.Spannable
 import android.text.SpannableString
@@ -139,7 +141,7 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
         btnPlay.setOnClickListener {
             val s = svc ?: return@setOnClickListener
             if (s.segs.isEmpty()) { toast("Primero elige qué quieres que lea"); return@setOnClickListener }
-            if (s.playing) s.pause() else { startReader(); s.play() }
+            if (s.playing) s.pause() else { startReader(); s.play(); firstPlayBatteryHint() }
         }
         findViewById<Button>(R.id.btnPrev).setOnClickListener { svc?.prevPara() }
         findViewById<Button>(R.id.btnNext).setOnClickListener { svc?.nextPara() }
@@ -319,12 +321,52 @@ class MainActivity : AppCompatActivity(), ReaderService.Listener {
             })
             root.addView(row)
         }
+        root.addView(Button(act).apply {
+            text = "🔋 Permitir lectura con pantalla apagada"
+            setOnClickListener { requestBattery() }
+        })
+        root.addView(TextView(act).apply {
+            text = "Si tu teléfono aún corta la lectura: Ajustes del teléfono → Apps → Entrelineas → " +
+                "Batería → Sin restricciones. Y en «🗣 Voz» elige una voz sin la etiqueta (online)."
+            textSize = 12f
+            setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+        })
         refresh()
         AlertDialog.Builder(act)
             .setTitle("⚙️ Ajustes")
             .setView(ScrollView(act).apply { addView(root) })
             .setNeutralButton("Restablecer") { _, _ -> Pauses.reset(act); dialogSettings() }
             .setPositiveButton("Listo", null)
+            .show()
+    }
+
+    // ---------- Batería: que no se corte con la pantalla apagada ----------
+
+    private fun batteryAllowed(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    private fun requestBattery() {
+        if (batteryAllowed()) { toast("Ya está permitido ✔"); return }
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                toast("Abre Ajustes → Apps → Entrelineas → Batería → Sin restricciones")
+            }
+        }
+    }
+
+    private fun firstPlayBatteryHint() {
+        val p = getSharedPreferences("lector", MODE_PRIVATE)
+        if (p.getBoolean("avisoBateria", false) || batteryAllowed()) return
+        p.edit().putBoolean("avisoBateria", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Que no se corte con la pantalla apagada")
+            .setMessage("Para seguir leyendo cuando la pantalla se apague, permite que Entrelineas funcione sin restricciones de batería.")
+            .setPositiveButton("Permitir") { _, _ -> requestBattery() }
+            .setNegativeButton("Ahora no", null)
             .show()
     }
 
